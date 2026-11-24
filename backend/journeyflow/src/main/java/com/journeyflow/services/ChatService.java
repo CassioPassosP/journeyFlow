@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 import org.springframework.data.domain.Page;
@@ -86,6 +87,20 @@ public class ChatService {
      * dateSent é opcional e assume "agora".
      */
     public ChatResponseDto createChat(ChatCreateRequestDto dto, String actorEmail) {
+        return createChat(dto, actorEmail, ignored -> {});
+    }
+
+    public AudioChatSubmission createAudioChat(String transcript, String actorEmail) {
+        EmployeeEntity employee = findActorEmployee(actorEmail);
+        AtomicReference<Long> messageId = new AtomicReference<>();
+        ChatCreateRequestDto request = new ChatCreateRequestDto(
+                employee.getId(), MessageSender.USER, transcript, ContentSource.AUDIO, null, null);
+        ChatResponseDto response = createChat(request, actorEmail, messageId::set);
+        return new AudioChatSubmission(messageId.get(), response);
+    }
+
+    private ChatResponseDto createChat(ChatCreateRequestDto dto, String actorEmail,
+                                       java.util.function.Consumer<Long> messageSaved) {
         if (dto.sender() != MessageSender.USER) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Somente mensagens do funcionário podem ser enviadas por este endpoint");
         }
@@ -116,6 +131,7 @@ public class ChatService {
         chat.setPillId(answeredPillId);
 
         chatRepository.save(chat);
+        messageSaved.accept(chat.getId());
         employeeService.registerActivity(employee.getId());
         if (answeredPillId != null) {
             boolean correct = answerPillQuiz(employee, answeredPillId, dto.content());
@@ -160,6 +176,8 @@ public class ChatService {
         }
         return ChatResponseDto.from(replyWithGemini(employee, "", null));
     }
+
+    public record AudioChatSubmission(Long messageId, ChatResponseDto response) {}
 
     /** Cria no chat um quiz baseado somente em conteúdo já cadastrado em pills. */
     @Transactional

@@ -10,6 +10,8 @@ import com.journeyflow.models.enums.AlertStatus;
 
 public interface AlertRepository extends JpaRepository<AlertEntity, Long> {
 
+    void deleteByVoiceEmotionId(Long voiceEmotionId);
+
     Page<AlertEntity> findByStoreId(Long storeId, Pageable pageable);
 
     Page<AlertEntity> findByStatus(AlertStatus status, Pageable pageable);

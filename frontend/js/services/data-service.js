@@ -73,7 +73,6 @@ function mapEmployee(employee, store) {
   };
 }
 
-<<<<<<< HEAD
 export async function completePill(employeeId, pillId) {
   return apiRequest("/pillprogress", { method: "POST", body: { employeeId, pillId } });
 }
@@ -84,13 +83,8 @@ function alertTimestamp(alert) {
   return Number.isNaN(time) ? 0 : time;
 }
 
-function mapAlert(alert, reportById, employeeById) {
-  const report = reportById.get(alert.reportId);
-  const employee = report ? employeeById.get(report.employeeId) : null;
-=======
 function mapAlert(alert, employeeById) {
   const employee = employeeById.get(alert.employeeId);
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
   const detail = alert.subtitle?.trim();
   const suggestion = alert.suggestion?.trim();
   const message = [alert.alertTitle, detail, suggestion].filter(Boolean).join(" — ");
@@ -107,16 +101,13 @@ function mapAlert(alert, employeeById) {
     when: formatAlertDate(alert),
     timestamp: alertTimestamp(alert),
     confirmed: alert.confirmed,
-<<<<<<< HEAD
     suggestion: alert.suggestion?.trim() || "",
-    reportId: alert.reportId
-=======
+    reportId: alert.reportId,
     resolutionStatus: alert.status || "OPEN",
     reportId: alert.reportId,
     destination: alert.destination,
     urgency: alert.urgency,
     createdAt: alert.createdAt || alert.alertDate
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
   };
 }
 
@@ -143,22 +134,10 @@ export async function getDashboardData(session) {
   if (session?.role === "EMPLOYEE") return getEmployeeDashboardData(session);
   if (session?.role !== "MANAGER") throw new Error("Tipo de conta não reconhecido. Entre novamente.");
 
-<<<<<<< HEAD
-  // Duas rodadas de requisições em paralelo em vez de três em sequência.
-  const [manager, reports] = await Promise.all([
-    apiRequest(`/manager/${encodeURIComponent(session.userId)}`),
-    getAllPages("/reports")
-=======
   const manager = await apiRequest(`/manager/${encodeURIComponent(session.userId)}`);
   const store = await apiRequest(`/store/${encodeURIComponent(manager.storeId)}`);
   const [stores, employeeRecords, alertRecords] = await Promise.all([
     apiRequest("/store"),
-    getAllPages(`/employee?storeId=${encodeURIComponent(manager.storeId)}`),
-    getAllPages(`/alert?storeId=${encodeURIComponent(manager.storeId)}`)
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
-  ]);
-  const [store, employeeRecords, alertRecords] = await Promise.all([
-    apiRequest(`/store/${encodeURIComponent(manager.storeId)}`),
     getAllPages(`/employee?storeId=${encodeURIComponent(manager.storeId)}`),
     getAllPages(`/alert?storeId=${encodeURIComponent(manager.storeId)}`)
   ]);
@@ -188,14 +167,6 @@ export async function getDashboardData(session) {
   const percent = (count) => totalEmployees ? Math.round((count / totalEmployees) * 100) : 0;
 
   return {
-<<<<<<< HEAD
-    unit: { name: store.storeName, updatedAt: formatUpdatedAt() },
-    user: { name: manager.name, email: manager.email, role: "Gestor da unidade" },
-    employee: mockData.employee,
-    menu: mockData.menu,
-    sidebarTip: mockData.sidebarTip,
-    greeting: mockData.greeting,
-=======
     unit: { name: store.storeName, updatedAt: "agora" },
     user: {
       name: manager.name,
@@ -204,8 +175,6 @@ export async function getDashboardData(session) {
         ? "RH"
         : "Gestor da unidade"
     },
-
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
     employees,
     alerts,
     recentAlerts: alerts.slice(0, 5),
@@ -229,10 +198,10 @@ export async function getDashboardData(session) {
   };
 }
 
-<<<<<<< HEAD
 function redemptionReason(reward) {
   return `Resgate: ${reward.name}`;
-=======
+}
+
 export async function refreshManagerAlerts(data) {
   const storeId = encodeURIComponent(data.currentManager.storeId);
   const [alertPage, employeePage] = await Promise.all([
@@ -333,19 +302,19 @@ function sameEmployee(left, right) {
     && left.currentState === right.currentState
     && left.interaction === right.interaction
     && left.lastInteraction === right.lastInteraction;
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
 }
 
 async function getEmployeeDashboardData(session) {
   const employeeId = encodeURIComponent(session.userId);
   const employee = await apiRequest(`/employee/${employeeId}`);
-  const [store, balance, pointEntries, chatEntries, pills, pillProgress] = await Promise.all([
+  const [store, balance, pointEntries, chatEntries, pills, pillProgress, emotionConsent] = await Promise.all([
     apiRequest(`/store/${encodeURIComponent(employee.storeId)}`),
     apiRequest(`/points/employee/${employeeId}/balance`),
     getAllPages(`/points?employeeId=${employeeId}`),
     getAllPages(`/chat?employeeId=${employeeId}`),
     apiRequest("/pills"),
-    apiRequest(`/pillprogress?employeeId=${employeeId}`)
+    apiRequest(`/pillprogress?employeeId=${employeeId}`),
+    apiRequest("/chat/emotion-consent")
   ]);
   const history = pointEntries.map((entry) => ({
     id: String(entry.id),
@@ -354,15 +323,13 @@ async function getEmployeeDashboardData(session) {
     date: formatDateTime(entry.createdAt),
     points: entry.points
   }));
-  const rewards = mockData.employee.rewards;
-  const redeemedRewardIds = rewards
-    .filter((reward) => pointEntries.some((entry) => entry.points < 0 && entry.reason === redemptionReason(reward)))
-    .map((reward) => reward.id);
+  const redeemedRewardIds = [];
   const chat = [...chatEntries]
     .sort((a, b) => new Date(a.dateSent || a.createdAt) - new Date(b.dateSent || b.createdAt))
     .map((entry) => ({
       author: entry.sender === "USER" ? "employee" : "bot",
       text: entry.content,
+      source: entry.source,
       pillId: entry.pillId,
       time: formatDateTime(entry.dateSent || entry.createdAt)
     }));
@@ -375,7 +342,9 @@ async function getEmployeeDashboardData(session) {
       points: balance.balance,
       history,
       chat,
-      redeemedRewardIds
+      redeemedRewardIds,
+      rewards: [],
+      emotionConsent
     },
     employees: [],
     alerts: [],
@@ -405,7 +374,26 @@ export async function sendEmployeeMessage(employeeId, content, pillId = null) {
   });
 }
 
-<<<<<<< HEAD
+export async function sendEmployeeAudio(audioBlob, durationSeconds) {
+  const duration = Math.max(1, Math.ceil(Number(durationSeconds) || 1));
+  return apiRequest(`/chat/audio?durationSeconds=${encodeURIComponent(duration)}`, {
+    method: "POST",
+    body: audioBlob,
+    timeoutMs: 180000
+  });
+}
+
+export async function updateVoiceEmotionConsent(consent) {
+  return apiRequest("/chat/emotion-consent", {
+    method: "PATCH",
+    body: { consent }
+  });
+}
+
+export async function deleteVoiceEmotionHistory() {
+  return apiRequest("/chat/emotion-history", { method: "DELETE" });
+}
+
 // O resgate era só uma conta feita no navegador e sumia ao recarregar a página.
 // A API de pontos aceita lançamentos negativos, então o resgate passa a ser gravado.
 export async function redeemReward(employeeId, reward) {
@@ -419,8 +407,6 @@ export async function startEmployeePillQuiz(employeeId) {
   return apiRequest(`/chat/quiz/${encodeURIComponent(employeeId)}`, { method: "POST" });
 }
 
-=======
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
 export async function finishEmployeeConversation(employeeId) {
   return apiRequest(`/chat/finish/${encodeURIComponent(employeeId)}`, { method: "POST" });
 }

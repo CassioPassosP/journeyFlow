@@ -30,9 +30,12 @@ export function clearSession() {
   window.sessionStorage.removeItem(SESSION_KEY);
 }
 
-export async function apiRequest(path, { method = "GET", body, authenticated = true } = {}) {
+export async function apiRequest(path, { method = "GET", body, authenticated = true, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
   const headers = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isBinaryBody = typeof Blob !== "undefined" && body instanceof Blob
+    || body instanceof ArrayBuffer;
+  if (isBinaryBody) headers["Content-Type"] = body.type || "application/octet-stream";
+  else if (body !== undefined) headers["Content-Type"] = "application/json";
 
   if (authenticated) {
     const session = getSession();
@@ -42,7 +45,7 @@ export async function apiRequest(path, { method = "GET", body, authenticated = t
 
   // Sem timeout, uma API parada deixa a tela "carregando" para sempre.
   const controller = new AbortController();
-  const timer = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   try {
     let response;
@@ -50,7 +53,7 @@ export async function apiRequest(path, { method = "GET", body, authenticated = t
       response = await fetch(`${API_PREFIX}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined ? undefined : isBinaryBody ? body : JSON.stringify(body),
         signal: controller.signal
       });
     } catch (error) {

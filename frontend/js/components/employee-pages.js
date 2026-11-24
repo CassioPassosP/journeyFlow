@@ -59,9 +59,9 @@ function employeeNoticeClass(notice) {
     : "employee-notice";
 }
 
-function conversation(messages, { compact = false, notice = "" } = {}) {
+function conversation(messages, { compact = false, notice = "", emotionConsent = null } = {}) {
   const visibleMessages = compact ? messages.slice(-4) : messages;
-  const busy = notice === "JourneyFlow está respondendo…";
+  const busy = notice === "JourneyFlow está respondendo…" || notice.startsWith("Transcrevendo o áudio");
   const canComplete = shouldOfferConversationCompletion(messages);
   return `
     <section class="employee-conversation" aria-label="Conversa com JourneyFlow">
@@ -77,6 +77,7 @@ function conversation(messages, { compact = false, notice = "" } = {}) {
           <article class="employee-chat-message employee-chat-message--${message.author === "employee" ? "employee" : "bot"}">
             ${message.author === "bot" ? '<span class="employee-bot-avatar" aria-hidden="true">🤖</span>' : ""}
             <div class="employee-chat-message__body">
+              ${message.source === "AUDIO" ? '<small class="employee-chat-message__source">Transcrição de áudio</small>' : ""}
               <p>${escapeHtml(message.text)}</p>
               <time>${escapeHtml(message.time)}</time>
               ${message.answers ? `<div class="employee-chat-answers">${message.answers.map((answer) => `<button type="button" data-employee-answer="${escapeHtml(answer)}">${escapeHtml(answer)}</button>`).join("")}</div>` : ""}
@@ -88,12 +89,30 @@ function conversation(messages, { compact = false, notice = "" } = {}) {
       </div>
       ${compact ? '<a class="employee-conversation__full-history" href="#employee/conversation">Ver conversa completa</a>' : ""}
       ${notice ? `<p class="${employeeNoticeClass(notice)}" role="status">${escapeHtml(notice)}</p>` : ""}
+      ${compact ? "" : `
+        <section class="employee-voice-consent" aria-labelledby="voice-consent-title">
+          <h3 id="voice-consent-title">Análise emocional pela voz</h3>
+          <p>O áudio é convertido em texto e enviado ao Gemini para entrar na conversa. Se você autorizar, o sistema também estima sinais vocais como indício probabilístico, sem diagnóstico. Esse uso é opcional e pode ser revogado a qualquer momento. Ao revogar, novas análises param e resultados pendentes não são armazenados; uma chamada já enviada ao provedor pode concluir.</p>
+          <p class="employee-voice-consent__status">${emotionConsent?.consent
+            ? `Ativa desde ${escapeHtml(formatDateTime(emotionConsent.acceptedAt))}. Versão do aviso: ${escapeHtml(emotionConsent.textVersion || "atual")}.`
+            : `Desativada. Versão do aviso disponível: ${escapeHtml(emotionConsent?.textVersion || "atual")}.`}</p>
+          <button type="button" class="employee-voice-consent__button" data-voice-emotion-consent="${emotionConsent?.consent ? "revoke" : "accept"}">
+            ${emotionConsent?.consent ? "Revogar consentimento" : "Concordo e ativo a análise emocional"}
+          </button>
+          ${emotionConsent?.acceptedAt ? '<button type="button" class="employee-voice-consent__button" data-delete-emotion-history>Apagar meu histórico emocional</button>' : ""}
+        </section>
+      `}
       <form class="employee-chat-compose" data-employee-chat-form>
         <label class="visually-hidden" for="employee-message">Digite sua mensagem</label>
         <input id="employee-message" name="message" maxlength="500" placeholder="Digite sua mensagem..." autocomplete="off" required${busy ? " disabled" : ""}>
         <button type="submit" aria-label="Enviar mensagem"${busy ? " disabled" : ""}>➤</button>
       </form>
-      <p class="employee-chat-privacy">Suas mensagens são processadas pelo Gemini. Ao concluir, a plataforma analisa se cabe acompanhamento; se for necessário oferecer contato do RH, pedirá sua autorização antes de enviar qualquer alerta. O relato não é incluído no alerta.</p>
+      <div class="employee-audio-controls">
+        <button type="button" class="employee-audio-controls__button" data-audio-start${busy ? " disabled" : ""}>🎙 Gravar áudio</button>
+        <button type="button" class="employee-audio-controls__button" data-audio-stop hidden>Parar gravação</button>
+        <p class="employee-audio-controls__status" data-audio-status role="status">O áudio será convertido em texto e enviado ao chat. O processamento é feito pelo Gemini, um provedor externo.</p>
+      </div>
+      <p class="employee-chat-privacy">Suas mensagens são processadas pelo Gemini. Ao concluir, a plataforma analisa se cabe acompanhamento; se for necessário oferecer contato do RH, pedirá sua autorização antes de enviar qualquer alerta. O relato não é incluído no alerta. A análise emocional é um indício probabilístico para sugerir acompanhamento humano, nunca um diagnóstico ou decisão automática.</p>
     </section>
   `;
 }
@@ -107,7 +126,7 @@ function renderHome(container, employee, messages, notice) {
             <p>Acompanhe seus pontos, atividades e conteúdos da sua jornada.</p></div>
           <div class="employee-welcome__art" aria-hidden="true"><img class="employee-welcome__character" src="${employeeCharacter(employee)}" alt=""></div>
         </section>
-        ${conversation(messages, { compact: true, notice })}
+        ${conversation(messages, { compact: true, notice, emotionConsent: employee.emotionConsent })}
         <section class="employee-tips">
           <h2>👍 Como participar</h2>
           <div><article><span>🗨️</span><p><strong>Participe da jornada</strong><small>Ganhe 5 pontos na primeira conversa analisada do dia</small></p></article>
@@ -128,26 +147,10 @@ function renderHome(container, employee, messages, notice) {
 }
 
 function renderProgress(container, employee) {
-<<<<<<< HEAD
-  // Resgates entram no histórico com pontos negativos; antes eles subtraíam do total "conquistado"
-  // e eram contados como "interações registradas".
-  const earnedEntries = employee.history.filter((entry) => entry.points > 0);
-  const totalEarned = earnedEntries.reduce((total, entry) => total + entry.points, 0);
-  const nextReward = [...employee.rewards]
-    .sort((a, b) => a.points - b.points)
-    .find((reward) => reward.points > employee.points);
-  const progress = nextReward ? Math.min(100, Math.round((employee.points / nextReward.points) * 100)) : 100;
-  container.innerHTML = `
-    ${pageHeading("Meu progresso", "Acompanhe seus pontos e continue avançando.")}
-    <section class="employee-progress-summary"><article><span>⭐</span><small>Saldo atual</small><strong>${escapeHtml(points(employee.points))}</strong></article><article><span>🎉</span><small>Pontos conquistados</small><strong>${escapeHtml(points(totalEarned))}</strong></article><article><span>💬</span><small>Interações registradas</small><strong>${escapeHtml(earnedEntries.length)}</strong></article></section>
-    <section class="employee-progress-panel"><h2>${nextReward ? `Sua próxima recompensa: ${escapeHtml(nextReward.name)}` : "Você desbloqueou todas as recompensas!"}</h2><div class="employee-progress-track" role="progressbar" aria-label="Progresso para a próxima recompensa" aria-valuenow="${progress}" aria-valuemin="0" aria-valuemax="100"><span style="width:${progress}%"></span></div><p>${escapeHtml(employee.points)} de ${escapeHtml(nextReward?.points || employee.points)} pontos</p></section>
-    <section class="employee-progress-panel"><h2>Como ganhar mais pontos</h2><ul class="employee-ways-list"><li>🗨️ Responda às perguntas da conversa <strong>+10 pontos</strong></li><li>⭐ Conte como foi sua experiência <strong>+20 pontos</strong></li></ul></section>
-=======
   container.innerHTML = `
     ${pageHeading("Meu progresso", "Saldo e atividades registrados na sua conta.")}
     <section class="employee-progress-summary"><article><span>⭐</span><small>Saldo atual</small><strong>${escapeHtml(points(employee.points))}</strong></article><article><span>💬</span><small>Atividades registradas</small><strong>${escapeHtml(employee.history.length)}</strong></article></section>
     <section class="employee-progress-panel"><h2>Histórico de pontos</h2><ul>${historyItems(employee.history) || '<li class="empty-state">Nenhuma atividade registrada.</li>'}</ul></section>
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
   `;
 }
 
@@ -225,7 +228,7 @@ export function renderEmployeePage(container, data, page, messages, notice) {
     text: message.text.replaceAll("{role}", employee.role)
   }));
   if (page === "conversation") {
-    container.innerHTML = `${pageHeading("Conversa", "Compartilhe como está sendo sua jornada de trabalho.")}${conversation(employeeMessages, { notice })}`;
+    container.innerHTML = `${pageHeading("Conversa", "Compartilhe como está sendo sua jornada de trabalho.")}${conversation(employeeMessages, { notice, emotionConsent: data.employee.emotionConsent })}`;
   } else if (page === "progress") {
     renderProgress(container, employee);
   } else if (page === "pills") {

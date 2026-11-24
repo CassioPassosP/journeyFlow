@@ -34,6 +34,12 @@ public class AlertEntity {
     @JoinColumn(name = "store_id", nullable = false)
     private StoreEntity store;
 
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "voice_emotion_id")
+    @ToString.Exclude
+    @EqualsAndHashCode.Exclude
+    private VoiceEmotionEntity voiceEmotion;
+
     @Column(name = "employee_id", nullable = false)
     private UUID employeeId;
 

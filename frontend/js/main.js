@@ -1,22 +1,19 @@
-import { clearSession, getSession } from "./services/api-client.js";
+import { clearSession, getSession, saveSession } from "./services/api-client.js";
 import {
   completePill,
   confirmAlert,
   createEmployee,
   getDashboardData,
   loginAndLoadDashboard,
-<<<<<<< HEAD
   redeemReward,
-  sendEmployeeMessage
-} from "./services/data-service.js";
-=======
   refreshManagerAlerts,
   sendEmployeeMessage,
+  sendEmployeeAudio,
   updateOwnProfile,
-  finishEmployeeConversation
+  finishEmployeeConversation,
+  updateVoiceEmotionConsent,
+  deleteVoiceEmotionHistory
 } from "./services/data-service.js";
-import { clearSession, getSession, saveSession } from "./services/api-client.js";
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
 import { renderSidebar } from "./components/sidebar.js";
 import { renderHeader } from "./components/header.js";
 import { renderSummaryCards } from "./components/summary-cards.js";
@@ -58,11 +55,16 @@ let theme = "light";
 let notificationsOpen = false;
 let notificationError = "";
 let employeeNotice = "";
-<<<<<<< HEAD
 let lastRouteKey = "";
 let busyCount = 0;
 let noticeTimer;
 let sendingMessage = false;
+let mediaRecorder = null;
+let mediaStream = null;
+let audioChunks = [];
+let recordingStartedAt = 0;
+let recordingTimer = null;
+const MAX_RECORDING_SECONDS = 120;
 
 /* ------------------------------------------------------------------ */
 /* Estado e utilitários                                                */
@@ -71,6 +73,7 @@ let sendingMessage = false;
 // Ao sair (ou ao expirar a sessão) tudo o que pertence à conta anterior é descartado.
 // Antes filtros, buscas, avisos e recompensas resgatadas "vazavam" para o próximo login.
 function resetUiState() {
+  discardAudioRecording();
   employeeQuery = "";
   employeeSorts = { ...DEFAULT_EMPLOYEE_SORTS };
   employeeSortPriority = [...DEFAULT_SORT_PRIORITY];
@@ -84,6 +87,19 @@ function resetUiState() {
   lastRouteKey = "";
   sendingMessage = false;
   window.clearTimeout(noticeTimer);
+}
+
+function discardAudioRecording() {
+  window.clearInterval(recordingTimer);
+  recordingTimer = null;
+  if (mediaRecorder) {
+    mediaRecorder.onstop = null;
+    if (mediaRecorder.state !== "inactive") mediaRecorder.stop();
+  }
+  mediaRecorder = null;
+  mediaStream?.getTracks().forEach((track) => track.stop());
+  mediaStream = null;
+  audioChunks = [];
 }
 
 function userKey() {
@@ -215,12 +231,10 @@ function setNotificationsOpen(open, { restoreFocus = false } = {}) {
   toggle.setAttribute("aria-expanded", String(open));
   if (!open && restoreFocus) toggle.focus();
 }
-=======
 let refreshInProgress = false;
 let refreshPendingRender = false;
 
 const DATA_REFRESH_INTERVAL_MS = 15000;
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
 
 function persistReadNotifications(nextReadNotifications) {
   try {
@@ -281,12 +295,8 @@ function renderPage({ moveFocus = false, preserveChatScroll = false } = {}) {
     if (employeePage === "settings") {
       renderSettingsPage(mainContent, data.user, theme);
     } else {
-<<<<<<< HEAD
       renderEmployeePage(mainContent, data, employeePage, data.employee.chat, employeeNotice, data.employee.redeemedRewardIds || []);
       scrollChatsToEnd();
-=======
-      renderEmployeePage(mainContent, data, employeePage, data.employee.chat, employeeNotice);
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
     }
   } else if (page === "settings") {
     renderSettingsPage(mainContent, data.user, theme);
@@ -359,13 +369,18 @@ function showPageError(message) {
   error.scrollIntoView({ block: "nearest", behavior: prefersReducedMotion() ? "auto" : "smooth" });
 }
 
-<<<<<<< HEAD
 function flashNotice(message) {
   employeeNotice = message;
   window.clearTimeout(noticeTimer);
-  // O aviso some sozinho; antes ele ficava na tela até o próximo login.
   noticeTimer = window.setTimeout(() => {
-=======
+    employeeNotice = "";
+    document.querySelectorAll(".employee-notice").forEach((element) => {
+      element.classList.add("is-leaving");
+      window.setTimeout(() => element.remove(), 220);
+    });
+  }, 4500);
+}
+
 async function reloadDashboard() {
   data = await getDashboardData(getSession());
   renderPage();
@@ -405,35 +420,6 @@ async function refreshDashboardData() {
   }
 }
 
-function showApplication() {
-  document.querySelector("#login-screen").hidden = true;
-  document.querySelector(".app-layout").hidden = false;
-}
-
-function setRouteForRole(role) {
-  const isEmployeeRoute = window.location.hash.startsWith("#employee/");
-  if (role === "EMPLOYEE" && !isEmployeeRoute) {
-    window.location.hash = "#employee/home";
-  } else if (role === "MANAGER" && isEmployeeRoute) {
-    window.location.hash = "#dashboard";
-  }
-}
-
-async function submitEmployeeMessage(content, pillId = null) {
-  employeeNotice = "JourneyFlow está respondendo…";
-  renderPage({ preserveChatScroll: true });
-  try {
-    await sendEmployeeMessage(data.currentEmployee.id, content, pillId);
-    data = await getDashboardData(getSession());
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
-    employeeNotice = "";
-    document.querySelectorAll(".employee-notice").forEach((element) => {
-      element.classList.add("is-leaving");
-      window.setTimeout(() => element.remove(), 220);
-    });
-  }, 4500);
-}
-
 /* ------------------------------------------------------------------ */
 /* Sessão e dados                                                      */
 /* ------------------------------------------------------------------ */
@@ -463,11 +449,11 @@ async function refreshData() {
   data = applyUserSettings(fresh);
 }
 
-async function submitEmployeeMessage(content, { restoreInput } = {}) {
+async function submitEmployeeMessage(content, { restoreInput, pillId = null } = {}) {
   if (sendingMessage) return;
   sendingMessage = true;
   try {
-    await withBusy(() => sendEmployeeMessage(data.currentEmployee.id, content));
+    await withBusy(() => sendEmployeeMessage(data.currentEmployee.id, content, pillId));
     await refreshData();
     flashNotice("Mensagem enviada.");
     renderPage({ preserveChatScroll: true });
@@ -476,6 +462,126 @@ async function submitEmployeeMessage(content, { restoreInput } = {}) {
     handleActionError(error);
   } finally {
     sendingMessage = false;
+  }
+}
+
+function recordingStatus(text) {
+  const status = document.querySelector("[data-audio-status]");
+  if (status) status.textContent = text;
+}
+
+function stopAudioRecording() {
+  if (mediaRecorder?.state === "recording") mediaRecorder.stop();
+}
+
+async function startAudioRecording() {
+  if (sendingMessage || mediaRecorder?.state === "recording") return;
+  if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+    recordingStatus("Este navegador não oferece gravação de áudio. Você ainda pode enviar uma mensagem escrita.");
+    return;
+  }
+
+  try {
+    mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const mimeType = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4"]
+      .find((type) => MediaRecorder.isTypeSupported(type));
+    mediaRecorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+    audioChunks = [];
+    recordingStartedAt = Date.now();
+
+    const startButton = document.querySelector("[data-audio-start]");
+    const stopButton = document.querySelector("[data-audio-stop]");
+    if (startButton) startButton.hidden = true;
+    if (stopButton) stopButton.hidden = false;
+
+    mediaRecorder.ondataavailable = (event) => {
+      if (event.data?.size) audioChunks.push(event.data);
+    };
+    mediaRecorder.onerror = () => {
+      discardAudioRecording();
+      if (startButton) startButton.hidden = false;
+      if (stopButton) stopButton.hidden = true;
+      recordingStatus("Não foi possível gravar o áudio. Tente novamente ou escreva sua mensagem.");
+    };
+    mediaRecorder.onstop = async () => {
+      window.clearInterval(recordingTimer);
+      recordingTimer = null;
+      mediaStream?.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+      const recorder = mediaRecorder;
+      mediaRecorder = null;
+      if (startButton) startButton.hidden = false;
+      if (stopButton) stopButton.hidden = true;
+
+      const durationSeconds = Math.ceil((Date.now() - recordingStartedAt) / 1000);
+      const blob = new Blob(audioChunks, { type: recorder?.mimeType || "audio/webm" });
+      audioChunks = [];
+      if (!blob.size) {
+        recordingStatus("Não foi possível ler o áudio gravado. Tente novamente.");
+        return;
+      }
+      if (durationSeconds > MAX_RECORDING_SECONDS) {
+        recordingStatus("O áudio passou de 120 segundos. Grave uma nota mais curta.");
+        return;
+      }
+      await submitEmployeeAudio(blob, durationSeconds);
+    };
+    mediaRecorder.start(250);
+    recordingStatus("Gravando… 00:00. O áudio não será salvo neste navegador após o envio.");
+    recordingTimer = window.setInterval(() => {
+      const elapsed = Math.ceil((Date.now() - recordingStartedAt) / 1000);
+      const minutes = String(Math.floor(elapsed / 60)).padStart(2, "0");
+      const seconds = String(elapsed % 60).padStart(2, "0");
+      recordingStatus(`Gravando… ${minutes}:${seconds}. O limite é 02:00.`);
+      if (elapsed >= MAX_RECORDING_SECONDS) stopAudioRecording();
+    }, 250);
+  } catch {
+    discardAudioRecording();
+    recordingStatus("Não foi possível acessar o microfone. Verifique a permissão do navegador e tente novamente.");
+  }
+}
+
+async function submitEmployeeAudio(audioBlob, durationSeconds) {
+  if (sendingMessage) return;
+  sendingMessage = true;
+  employeeNotice = "Transcrevendo o áudio e preparando a resposta…";
+  renderPage({ preserveChatScroll: true });
+  try {
+    await withBusy(() => sendEmployeeAudio(audioBlob, durationSeconds));
+    await refreshData();
+    employeeNotice = "";
+    flashNotice("Áudio transcrito e enviado à conversa.");
+    renderPage({ preserveChatScroll: true });
+  } catch (error) {
+    handleActionError(error);
+  } finally {
+    sendingMessage = false;
+    audioChunks = [];
+  }
+}
+
+async function changeVoiceEmotionConsent(button) {
+  const consent = button.dataset.voiceEmotionConsent === "accept";
+  button.disabled = true;
+  try {
+    data.employee.emotionConsent = await updateVoiceEmotionConsent(consent);
+    flashNotice(consent ? "Consentimento registrado. Você pode revogá-lo nesta tela." : "Consentimento revogado.");
+    renderPage({ preserveChatScroll: true });
+  } catch (error) {
+    button.disabled = false;
+    handleActionError(error);
+  }
+}
+
+async function deleteEmotionHistory(button) {
+  button.disabled = true;
+  try {
+    await withBusy(() => deleteVoiceEmotionHistory());
+    flashNotice("Seu histórico emocional foi apagado.");
+    renderPage({ preserveChatScroll: true });
+  } catch (error) {
+    button.disabled = false;
+    handleActionError(error);
   }
 }
 
@@ -514,19 +620,18 @@ window.addEventListener("hashchange", () => {
     setNotificationsOpen(false);
     return;
   }
+  discardAudioRecording();
   employeeNotice = "";
   renderPage({ moveFocus: true });
   window.scrollTo(0, 0);
 });
 
-<<<<<<< HEAD
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && notificationsOpen) {
     setNotificationsOpen(false, { restoreFocus: true });
   }
 });
 
-=======
 window.addEventListener("focus", () => {
   refreshDashboardData();
 });
@@ -537,9 +642,9 @@ document.addEventListener("visibilitychange", () => {
 
 window.setInterval(refreshDashboardData, DATA_REFRESH_INTERVAL_MS);
 
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
 document.addEventListener("input", (event) => {
   if (!data) return;
+
   if (event.target.matches("[data-search-employees]")) {
     employeeQuery = event.target.value;
     const main = document.querySelector("#main-content");
@@ -582,6 +687,25 @@ document.addEventListener("click", async (event) => {
   // Sem dados carregados (tela de login) não há mais nada a tratar.
   if (!data) return;
 
+  const voiceConsentButton = closest("[data-voice-emotion-consent]");
+  if (voiceConsentButton) {
+    await changeVoiceEmotionConsent(voiceConsentButton);
+    return;
+  }
+  const deleteEmotionHistoryButton = closest("[data-delete-emotion-history]");
+  if (deleteEmotionHistoryButton) {
+    await deleteEmotionHistory(deleteEmotionHistoryButton);
+    return;
+  }
+  if (closest("[data-audio-start]")) {
+    await startAudioRecording();
+    return;
+  }
+  if (closest("[data-audio-stop]")) {
+    stopAudioRecording();
+    return;
+  }
+
   if (notificationsOpen && !closest(".notification-popover, [data-toggle-notifications]")) {
     setNotificationsOpen(false);
   }
@@ -594,10 +718,27 @@ document.addEventListener("click", async (event) => {
   const employeeAction = closest("[data-employee-action]");
   if (employeeAnswer || employeeAction) {
     const text = employeeAnswer?.dataset.employeeAnswer || employeeAction.dataset.employeeAction.replace(/^[^ ]+\s/, "");
-    await submitEmployeeMessage(text);
+    await submitEmployeeMessage(text, { pillId: employeeAnswer?.dataset.employeePillId || null });
     return;
   }
-<<<<<<< HEAD
+  const finishButton = closest("[data-employee-finish]");
+  if (finishButton) {
+    finishButton.disabled = true;
+    try {
+      const result = await finishEmployeeConversation(data.currentEmployee.id);
+      data = await getDashboardData(getSession());
+      employeeNotice = result.content.startsWith("Não consegui analisar a conversa agora.")
+        ? "A análise não foi concluída. Suas mensagens foram salvas; tente concluir novamente."
+        : result.content.startsWith("Identifiquei que talvez seja importante oferecer um acompanhamento humano.")
+          ? ""
+          : "Análise da conversa concluída.";
+      renderPage({ preserveChatScroll: true });
+    } catch (error) {
+      finishButton.disabled = false;
+      showPageError(error.message);
+    }
+    return;
+  }
 
   const redeemButton = closest("[data-redeem-reward]");
   if (redeemButton) {
@@ -609,34 +750,6 @@ document.addEventListener("click", async (event) => {
     persistReadNotifications(new Set(data.alerts.map((alert) => alert.id)));
     refreshHeader({ instant: true });
     return;
-=======
-  if (event.target.closest("[data-employee-finish]")) {
-    const button = event.target.closest("[data-employee-finish]");
-    button.disabled = true;
-    try {
-      const result = await finishEmployeeConversation(data.currentEmployee.id);
-      data = await getDashboardData(getSession());
-      employeeNotice = result.content.startsWith("Não consegui analisar a conversa agora.")
-        ? "A análise não foi concluída. Suas mensagens foram salvas; tente concluir novamente."
-        : result.content.startsWith("Identifiquei que talvez seja importante oferecer um acompanhamento humano.")
-          ? ""
-          : "Análise da conversa concluída.";
-      renderPage({ preserveChatScroll: true });
-    } catch (error) {
-      button.disabled = false;
-      showPageError(error.message);
-    }
-  }
-  if (event.target.closest("[data-mark-all-read]")) {
-    const nextReadNotifications = new Set(data.alerts.map((alert) => alert.id));
-    persistReadNotifications(nextReadNotifications);
-    renderHeader(document.querySelector("#header"), data, {
-      alerts: data.alerts,
-      readNotifications,
-      notificationsOpen,
-      notificationError
-    });
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
   }
 
   const notificationButton = closest("[data-open-notification]");
@@ -798,17 +911,7 @@ document.addEventListener("submit", async (event) => {
     event.preventDefault();
     const input = chatForm.elements.message;
     const text = input.value.trim();
-<<<<<<< HEAD
     if (!text || sendingMessage) return;
-    input.value = "";
-    await submitEmployeeMessage(text, {
-      restoreInput: () => {
-        const current = document.querySelector("#employee-message");
-        if (current && !current.value) current.value = text;
-      }
-    });
-=======
-    if (!text) return;
     const lastMessage = data.employee.chat[data.employee.chat.length - 1];
     const completedPillIds = new Set((data.pillProgress || []).map((progress) => String(progress.pillId)));
     const pendingPillId = lastMessage?.author === "bot"
@@ -816,8 +919,14 @@ document.addEventListener("submit", async (event) => {
       && !completedPillIds.has(String(lastMessage.pillId))
       ? lastMessage.pillId
       : null;
-    await submitEmployeeMessage(text, pendingPillId);
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
+    input.value = "";
+    await submitEmployeeMessage(text, {
+      pillId: pendingPillId,
+      restoreInput: () => {
+        const current = document.querySelector("#employee-message");
+        if (current && !current.value) current.value = text;
+      }
+    });
     return;
   }
 
@@ -867,15 +976,9 @@ document.addEventListener("submit", async (event) => {
     const submitButton = profileForm.querySelector('button[type="submit"]');
     submitButton.disabled = true;
     try {
-<<<<<<< HEAD
-      saveUserSettings({ name, email, theme }, userKey());
-      data.user.name = name;
-      data.user.email = email;
-      refreshHeader({ instant: true });
-      message.textContent = "Perfil atualizado neste navegador.";
-=======
       const session = await updateOwnProfile(name, email);
       saveSession(session);
+      saveUserSettings({ name, email, theme }, userKey());
       data.user.name = name;
       data.user.email = email;
       if (data.currentEmployee) {
@@ -897,7 +1000,6 @@ document.addEventListener("submit", async (event) => {
         role: isEmployee ? "employee" : "manager"
       });
       message.textContent = "Perfil atualizado com sucesso.";
->>>>>>> 92d01f6 (AAAAAAAAAAAAAAaaaAaAaAaAAAaaaaaaaaaAaAAAAAAAAAAaaaaaaaaaaaaaaAAAAAAAAaAAAAaA)
       message.classList.remove("settings-message--error");
     } catch (error) {
       message.textContent = error.message || "Não foi possível atualizar o perfil.";

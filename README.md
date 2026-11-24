@@ -61,6 +61,18 @@ Os alertas guardam o identificador do colaborador, a unidade, a prioridade (`NOR
 
 Antes de executar a versão com alertas sem relatório, aplique uma vez o script [V2026_11_05__alerts_without_reports.sql](backend/journeyflow/src/main/resources/db/manual/V2026_11_05__alerts_without_reports.sql) no PostgreSQL. O projeto usa `spring.jpa.hibernate.ddl-auto=none`, então a alteração do esquema não é automática.
 
+## Áudio no chat e indícios emocionais
+
+O colaborador pode gravar uma nota de voz no chat. O backend recebe o áudio em memória, converte a fala em texto e salva esse texto como uma mensagem normal com origem `AUDIO`; o mesmo fluxo do chatbot responde ao conteúdo transcrito. O áudio e a transcrição são enviados ao Gemini configurado por `GEMINI_API_KEY`; a interface informa esse processamento externo. `GEMINI_AUDIO_MODEL` permite escolher o modelo multimodal de áudio (por padrão usa `GEMINI_MODEL`). O projeto ainda não tem uma integração direta com a API do WhatsApp: um adaptador WhatsApp deve resolver a identidade do colaborador de forma confiável e encaminhar a nota ao endpoint autenticado `POST /chat/audio`, informando tipo MIME e duração.
+
+A análise de emoção pela voz é opcional e começa desativada para cada colaborador. Requer consentimento explícito e revogável em `/chat/emotion-consent`; o backend registra a data/hora, a versão do aviso aceito e a revogação. Sem consentimento, o endpoint só solicita transcrição. Ao revogar, novas análises não começam e resultados em processamento não são persistidos; uma chamada já enviada ao provedor pode concluir, pois não há mecanismo para cancelá-la remotamente. O colaborador pode apagar seu histórico emocional pelo botão na conversa, sem apagar as mensagens transcritas.
+
+O resultado é probabilístico e armazenado como um indício associado à mensagem, com confiança. Abaixo de `JOURNEYFLOW_EMOTION_CONFIDENCE_THRESHOLD` (padrão `0.70`), o estado salvo é `INCONCLUSIVE` e não gera alerta. Um resultado acima do limiar que indique tristeza ou angústia pode criar um alerta genérico para sugerir conversa privada; o alerta não inclui emoção, transcrição ou áudio. Nenhum resultado altera pontos, ranking, avaliação de desempenho ou situação funcional. O resultado emocional não é diagnóstico e qualquer uso deve passar pela validação do jurídico/DPO.
+
+Por padrão, o áudio original não é persistido. `JOURNEYFLOW_AUDIO_STORE_ORIGINAL=true` permite armazená-lo junto ao registro emocional, somente quando o colaborador consentiu com a análise; isso aumenta o risco de exposição de dado sensível. O áudio e o registro emocional são apagados pelo job de retenção após `JOURNEYFLOW_EMOTION_RETENTION_DAYS` (padrão `180`); alertas vinculados também são removidos nesse prazo. O processamento aceita áudios de até 10 MB e 120 segundos por padrão.
+
+Antes de executar a versão com áudio, aplique [V2026_11_06__voice_audio_emotions.sql](backend/journeyflow/src/main/resources/db/manual/V2026_11_06__voice_audio_emotions.sql) no PostgreSQL. O projeto usa `spring.jpa.hibernate.ddl-auto=none`, então o esquema não é atualizado automaticamente.
+
 ## Executar o backend
 
 Requisitos: JDK 21 e acesso a uma instância PostgreSQL. Na raiz do repositório, copie `.env.example` para `.env` e preencha as credenciais do banco, a chave JWT e a chave da API Gemini. O arquivo `.env` é local e não deve ser compartilhado nem enviado ao Git.

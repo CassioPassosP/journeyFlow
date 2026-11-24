@@ -50,6 +50,18 @@ public class EmployeeEntity extends PatternWorkerEntity {
     @Column(name = "consent_at")
     private OffsetDateTime consentAt;
 
+    @Column(name = "voice_emotion_consent", nullable = false)
+    private boolean voiceEmotionConsent;
+
+    @Column(name = "voice_emotion_consent_at")
+    private OffsetDateTime voiceEmotionConsentAt;
+
+    @Column(name = "voice_emotion_consent_revoked_at")
+    private OffsetDateTime voiceEmotionConsentRevokedAt;
+
+    @Column(name = "voice_emotion_consent_version", length = 80)
+    private String voiceEmotionConsentVersion;
+
     @Column(name = "streak")
     private int streak;
 
